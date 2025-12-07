@@ -75,43 +75,55 @@ async function run() {
     const trackingCollection = db.collection('tracking');
 
     //admin verify middlewAre
-    
-const verifyAdmin = async(req,res,next)=>{
-  const email = req.decoded_email;
-  const query = {email};
-  const user = await usersCollection.findOne(query);
 
-  if(!user || user?.role !== 'admin'){
-    return res.status(403).json({message: 'forbidden access'});
-  }
+    const verifyAdmin = async (req, res, next) => {
+      const email = req.decoded_email;
+      const query = { email };
+      const user = await usersCollection.findOne(query);
 
-  next();
-}
+      if (!user || user?.role !== 'admin') {
+        return res.status(403).json({ message: 'forbidden access' });
+      }
 
-const logTracking = async(trackingId, status)=>{
-  const log={
-    trackingId,
-    status,
-    details: status.split('_').join(' '),
-    createdAt: new ObjectId()
-  }
+      next();
+    }
 
-  const result = await trackingCollection.insertOne(log);
-  return result;
-}
+    const verifyRider = async (req, res, next) => {
+      const email = req.decoded_email;
+      const query = { email };
+      const user = await userCollection.findOne(query);
+
+      if (!user || user.role !== 'rider') {
+        return res.status(403).send({ message: 'forbidden access' });
+      }
+
+      next();
+    }
+
+    const logTracking = async (trackingId, status) => {
+      const log = {
+        trackingId,
+        status,
+        details: status.split('_').join(' '),
+        createdAt: new ObjectId()
+      }
+
+      const result = await trackingCollection.insertOne(log);
+      return result;
+    }
 
     //riders related api
     app.get('/riders', async (req, res) => {
-      const {status,district,workStatus} = req.query;
+      const { status, district, workStatus } = req.query;
       const query = {};
       if (status) {
         query.status = status;
       }
-      if(district){
+      if (district) {
         query.district = district;
       }
 
-      if(workStatus){
+      if (workStatus) {
         query.workStatus = workStatus;
       }
 
@@ -119,6 +131,60 @@ const logTracking = async(trackingId, status)=>{
       const result = await cursor.toArray();
       res.send(result);
     })
+
+
+
+    app.get('/riders/delivery-per-day', async (req, res) => {
+      const email = req.query.email;
+      // aggregate on parcel
+      const pipeline = [
+        {
+          $match: {
+            riderEmail: email,
+            deliveryStatus: "parcel_delivered"
+          }
+        },
+        {
+          $lookup: {
+            from: "tracking",
+            localField: "trackingId",
+            foreignField: "trackingId",
+            as: "parcel_trackings"
+          }
+        },
+        {
+          $unwind: "$parcel_trackings"
+        },
+        {
+          $match: {
+            "parcel_trackings.status": "parcel_delivered"
+          }
+        },
+        {
+          // convert timestamp to YYYY-MM-DD string
+          $addFields: {
+            deliveryDay: {
+              $dateToString: {
+                format: "%Y-%m-%d",
+                date: "$parcel_trackings.createdAt"
+              }
+            }
+          }
+        },
+        {
+          // group by date
+          $group: {
+            _id: "$deliveryDay",
+            deliveredCount: { $sum: 1 }
+          }
+        }
+      ];
+
+      const result = await parcelsCollection.aggregate(pipeline).toArray();
+      res.send(result);
+    })
+
+
 
     app.post('/riders', async (req, res) => {
       const rider = req.body;
@@ -132,9 +198,9 @@ const logTracking = async(trackingId, status)=>{
     app.patch(`/riders/:id`, verifyFirebaseToken, async (req, res) => {
       const query = { _id: new ObjectId(req.params.id) };
       const status = req.body.status;
-      if(status === 'approved'){
+      if (status === 'approved') {
         workStatus = 'available';
-      }else{
+      } else {
         workStatus = '';
       }
       const updateDoc = {
@@ -169,22 +235,22 @@ const logTracking = async(trackingId, status)=>{
 
 
     //users api
-    app.get('/users/:id',async(req,res)=>{
+    app.get('/users/:id', async (req, res) => {
 
     })
 
-    app.get('/users/:email/role', async(req,res)=>{
+    app.get('/users/:email/role', async (req, res) => {
       const email = req.params.email;
-      const query = {email};
+      const query = { email };
       const result = await usersCollection.findOne(query);
-      res.send({ role: result?.role || 'user'});
+      res.send({ role: result?.role || 'user' });
     })
-    app.patch('/users/:id/role', verifyFirebaseToken,verifyAdmin, async (req, res) => {
+    app.patch('/users/:id/role', verifyFirebaseToken, verifyAdmin, async (req, res) => {
       const id = req.params.id;
       const query = { _id: new ObjectId(id) };
       const roleInfo = req.body;
       const update = {
-        $set:{
+        $set: {
           role: roleInfo.role,
         }
       }
@@ -197,10 +263,10 @@ const logTracking = async(trackingId, status)=>{
     app.get('/users', verifyFirebaseToken, async (req, res) => {
       const search = req.query.searchText;
       const query = {};
-      if(search){
+      if (search) {
         query.$or = [
-          {displayName: {$regex: search, $options: 'i'}},
-          {email: {$regex: search, $options: 'i'}}
+          { displayName: { $regex: search, $options: 'i' } },
+          { email: { $regex: search, $options: 'i' } }
         ];
       }
 
@@ -208,7 +274,7 @@ const logTracking = async(trackingId, status)=>{
       //   const cursor = usersCollection.find(query).sort({createdAt: -1}).limit(4);
       // const result = await cursor.toArray();
       // }
-      const cursor = usersCollection.find(query).sort({createdAt: -1}).limit(4);
+      const cursor = usersCollection.find(query).sort({ createdAt: -1 }).limit(4);
       const result = await cursor.toArray();
       res.send(result);
     })
@@ -232,12 +298,12 @@ const logTracking = async(trackingId, status)=>{
     app.get("/parcels", async (req, res) => {
       const query = {};
       const { email } = req.query;
-      const {deliveryStatus} = req.query;
+      const { deliveryStatus } = req.query;
       if (email) {
         query.senderEmail = email;
       }
 
-      if(deliveryStatus){
+      if (deliveryStatus) {
         query.deliveryStatus = deliveryStatus;
       }
       const options = { sort: { createdAt: -1 } };
@@ -246,24 +312,24 @@ const logTracking = async(trackingId, status)=>{
       res.send(result);
     })
 
-    app.get('/parcels/rider', async(req,res)=>{
-      const {riderEmail, deliveryStatus} = req.query;
+    app.get('/parcels/rider', async (req, res) => {
+      const { riderEmail, deliveryStatus } = req.query;
       const query = {};
-      if(riderEmail){
+      if (riderEmail) {
         query.riderEmail = riderEmail;
       }
-        if (deliveryStatus !== 'parcel_delivered') {
-                // query.deliveryStatus = {$in: ['driver_assigned', 'rider_arriving']}
-                query.deliveryStatus = { $nin: ['parcel_delivered'] }
-            }
-            else {
-                query.deliveryStatus = deliveryStatus;
-            }
+      if (deliveryStatus !== 'parcel_delivered') {
+        // query.deliveryStatus = {$in: ['driver_assigned', 'rider_arriving']}
+        query.deliveryStatus = { $nin: ['parcel_delivered'] }
+      }
+      else {
+        query.deliveryStatus = deliveryStatus;
+      }
 
 
       const cursor = parcelCollection.find(query);
       const result = await cursor.toArray();
-      
+
       res.send(result);
 
     })
@@ -275,56 +341,76 @@ const logTracking = async(trackingId, status)=>{
       res.send(result);
     })
 
-    app.patch('/parcels/:id/status',async(req,res)=>{
-      const {deliveryStatus , riderId, trackingId} = req.body;
-      const query = {_id: new ObjectId(req.params.id)};
-      const update={
-        $set:{
+    app.patch('/parcels/:id/status', async (req, res) => {
+      const { deliveryStatus, riderId, trackingId } = req.body;
+      const query = { _id: new ObjectId(req.params.id) };
+      const update = {
+        $set: {
           deliveryStatus: deliveryStatus,
         }
       }
-      const result = await parcelCollection.updateOne(query,update);
+      const result = await parcelCollection.updateOne(query, update);
 
 
-         if (deliveryStatus === 'parcel_delivered') {
-                // update rider information
-                const riderQuery = { _id: new ObjectId(riderId) }
-                const riderUpdatedDoc = {
-                    $set: {
-                        workStatus: 'available',
-                    }
-                }
-                const riderResult = await ridersCollection.updateOne(riderQuery, riderUpdatedDoc);
-            }
+      if (deliveryStatus === 'parcel_delivered') {
+        // update rider information
+        const riderQuery = { _id: new ObjectId(riderId) }
+        const riderUpdatedDoc = {
+          $set: {
+            workStatus: 'available',
+          }
+        }
+        const riderResult = await ridersCollection.updateOne(riderQuery, riderUpdatedDoc);
+      }
 
       //add tracking
       logTracking(trackingId, deliveryStatus);
       res.send(result);
     })
 
-    app.patch('/parcels/:id', async(req,res)=>{
-      const {riderId,riderName,riderEmail, trackingId}= req.body;
+    app.get('/parcels/delivery-status/stats', async (req, res) => {
+      const pipeline = [
+        {
+          $group: {
+            _id: '$deliveryStatus',
+            count: { $sum: 1 },
+          }
+        },
+        {
+          $project: {
+            status: '$_id',
+            count: 1,
+          }
+        }
+      ]
+
+      const result = await parcelCollection.aggregate(pipeline).toArray();
+      res.send(result);
+    })
+
+    app.patch('/parcels/:id', async (req, res) => {
+      const { riderId, riderName, riderEmail, trackingId } = req.body;
       const id = req.params.id;
-      const query = { _id: new ObjectId(id)};
+      const query = { _id: new ObjectId(id) };
       const updateParcel = {
-        $set:{
+        $set: {
           deliveryStatus: 'driver_assigned',
           riderId,
           riderEmail,
           riderName,
         }
       }
-      const result = await parcelCollection.updateOne(query,updateParcel);
+      const result = await parcelCollection.updateOne(query, updateParcel);
 
       //update rider workstatus
 
-      const riderQuery = {_id: new ObjectId(riderId)};
+      const riderQuery = { _id: new ObjectId(riderId) };
       const riderWorkStatusUpdate = {
         $set: {
           workStatus: 'In_Delivery',
         }
       }
-      const riderResult = await ridersCollection.updateOne(riderQuery,riderWorkStatusUpdate);
+      const riderResult = await ridersCollection.updateOne(riderQuery, riderWorkStatusUpdate);
       //add tracking
       logTracking(trackingId, 'driver_assigned');
       res.send(riderResult);
@@ -411,7 +497,7 @@ const logTracking = async(trackingId, status)=>{
           transactionId,
           trackingId: paymentExist.trackingId,
           customer_email: session.customer_email,
-            parcelName: session.metadata.parcelName,
+          parcelName: session.metadata.parcelName,
         })
       }
 
@@ -462,7 +548,7 @@ const logTracking = async(trackingId, status)=>{
 
         if (session.payment_status === 'paid') {
           //add tracking
-          logTracking(trackingId,'pending-pickup');
+          logTracking(trackingId, 'pending-pickup');
 
           const resultPayment = await paymentCollection.insertOne(payment);
           res.send({
@@ -503,12 +589,12 @@ const logTracking = async(trackingId, status)=>{
 
 
     //tracking api
-  app.get('/trackings/:trackingId/logs', async (req, res) => {
-            const trackingId = req.params.trackingId;
-            const query = { trackingId };
-            const result = await trackingCollection.find(query).toArray();
-            res.send(result);
-        })
+    app.get('/trackings/:trackingId/logs', async (req, res) => {
+      const trackingId = req.params.trackingId;
+      const query = { trackingId };
+      const result = await trackingCollection.find(query).toArray();
+      res.send(result);
+    })
 
     // Send a ping to confirm a successful connection
     await client.db("admin").command({ ping: 1 });
