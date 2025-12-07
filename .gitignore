@@ -1,0 +1,4 @@
+node_modules
+.env
+zap-shift-firebase-admin-sdk.json
+
